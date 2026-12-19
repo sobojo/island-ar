@@ -80,8 +80,17 @@ body {
 .ocard small { font-size: 11px; opacity: .7; }
 .lbar { width: 100%; height: 12px; border-radius: 6px; background: rgba(43, 36, 24, 0.15); overflow: hidden; }
 .lbar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
+.mode {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top, 0px) + 54px);
+  padding: 4px 12px; border-radius: 999px;
+  font-size: 12px; white-space: nowrap; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis;
+  transition: box-shadow .2s;
+}
+.mode.far { box-shadow: 0 0 0 2px var(--foe); }
+.mode.near { box-shadow: 0 0 0 2px var(--gold); }
 #toast {
-  position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px);
+  position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 92px);
   transform: translateX(-50%);
   padding: 8px 16px; border-radius: 999px;
   font-family: var(--display); font-size: 16px;
@@ -101,6 +110,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     <div class="pill glass turn hero" id="turn">내 턴</div>
     <div class="pill glass" id="count">영웅 3 · 해골 3</div>
   </div>
+  <div class="mode glass" id="mode">기본 시야 · 멀리서 보면 전략 시야</div>
   <div class="bottom">
     <p class="hint glass" id="hint">영웅을 탭해서 고르세요.</p>
     <div class="panel">
@@ -171,12 +181,19 @@ const DEFS = {
     anim: { idle: 'Idle', walk: 'Walking_D_Skeletons', attack: 'Unarmed_Melee_Attack_Kick', hit: 'Hit_B', die: 'Death_C_Skeletons', win: 'Taunt', spawn: 'Spawn_Ground_Skeletons' } },
   skMage: { file: 'Skeleton_Mage', name: '해골 마법사', team: 1, hp: 7, atk: 3, move: 2, range: 2, shot: 'dark',
     anim: { idle: 'Idle', walk: 'Walking_D_Skeletons', attack: 'Spellcast_Shoot', hit: 'Hit_A', die: 'Death_C_Skeletons', win: 'Cheer', spawn: 'Spawn_Ground_Skeletons' } },
+  skAmbush: { file: 'Skeleton_Minion', name: '매복 해골', team: 1, hp: 8, atk: 3, move: 3, range: 1, ambush: true,
+    anim: { idle: 'Idle', walk: 'Walking_D_Skeletons', attack: 'Unarmed_Melee_Attack_Punch_B', hit: 'Hit_A', die: 'Death_C_Skeletons', win: 'Taunt' } },
 };
 const LINEUP = [
   ['knight', -1, 2], ['rogue', -2, 3], ['mage', 0, 3],
-  ['skWarrior', 1, -2], ['skMinion', 0, -3], ['skMage', 2, -3],
+  ['skWarrior', 1, -2], ['skMinion', 0, -3], ['skMage', 2, -3], ['skAmbush', 1, 0],
 ];
-const OBSTACLES = [['rock', 0, 0], ['trees', -2, 1], ['trees', 2, -1], ['rock', 1, 1], ['rock', -1, -1]];
+const OBSTACLES = [['rock', 0, 0], ['trees', -2, 1], ['trees', 2, -1], ['rock', 1, 1], ['rock', -1, -1], ['bush', 1, 0]];
+// Camera-driven rules (board units; AR scale 0.035 → 1 unit ≈ 3.5cm)
+const NEAR_DIST = 3.2;      // closer than this to a unit → close-up view, analysis possible
+const FAR_DIST = 13.5;      // farther than this from board center → strategic view
+const AMBUSH_ELEV = 22;     // degrees: look from lower than this to spot the ambusher
+const ANALYZE_TIME = 2;     // seconds of steady looking
 const MODEL_SCALE = 0.48;
 const TOP = 0.3;
 
@@ -194,12 +211,12 @@ renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.01, 200);
-camera.position.set(0, 9.5, 11.5);
+camera.position.set(0, 8.5, 10);
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, TOP, 0.6);
 controls.enableDamping = true;
 controls.enablePan = false;
-controls.minDistance = 3;
+controls.minDistance = 1.5;
 controls.maxDistance = 26;
 controls.maxPolarAngle = Math.PI * 0.45;
 
@@ -245,6 +262,7 @@ const G = {
   spark: new THREE.OctahedronGeometry(0.06, 0),
   orb: new THREE.IcosahedronGeometry(0.16, 1),
   arrow: new THREE.BoxGeometry(0.04, 0.04, 0.5),
+  bush: new THREE.IcosahedronGeometry(0.42, 0),
 };
 function mesh(geo, mat, x = 0, y = 0, z = 0, s = 1) {
   const m = new THREE.Mesh(geo, mat);
@@ -338,11 +356,17 @@ const neighbors = (c) => DIRS.map(([dq, dr]) => cellAt(c.q + dq, c.r + dr)).filt
 const hexDist = (a, b) => (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs((-a.q - a.r) - (-b.q - b.r))) / 2;
 const cellPos = (c) => new THREE.Vector3(c.x, TOP, c.z);
 
+const bushes = [];
 OBSTACLES.forEach(([kind, q, r]) => {
   const c = cellAt(q, r);
   c.blocked = true;
   const g = new THREE.Group();
-  if (kind === 'rock') {
+  if (kind === 'bush') {
+    [[-0.3, 0.35, -0.2, 1.1], [0.32, 0.4, -0.15, 1.05], [0, 0.4, 0.33, 1.1], [0, 0.85, 0, 1.0], [-0.25, 0.8, 0.15, 0.8], [0.25, 0.78, 0.15, 0.8]]
+      .forEach(([x, y, z, s], i) => g.add(mesh(G.bush, i % 2 ? M.leaf : M.leaf2, x, y, z, s)));
+    c.bush = g;
+    bushes.push(g);
+  } else if (kind === 'rock') {
     g.add(mesh(G.rock, M.rock, -0.15, 0.3, 0, 1.2), mesh(G.rock, M.rockDark, 0.3, 0.18, 0.25, 0.7), mesh(G.rock, M.rock, 0.2, 0.15, -0.35, 0.55));
   } else {
     [[-0.3, -0.2], [0.3, -0.25], [0, 0.35]].forEach(([x, z], i) => {
@@ -354,7 +378,7 @@ OBSTACLES.forEach(([kind, q, r]) => {
     });
   }
   g.position.copy(cellPos(c));
-  g.rotation.y = Math.random() * Math.PI * 2;
+  if (kind !== 'bush') g.rotation.y = Math.random() * Math.PI * 2;
   boardRoot.add(g);
 });
 
@@ -407,6 +431,33 @@ function drawHp(u) {
   const f = Math.max(0, u.hp / u.maxHp);
   x.fillStyle = f > 0.35 ? (u.team === 0 ? '#5ccf6a' : '#c07af5') : '#e8573f';
   x.beginPath(); x.roundRect(3, 3, Math.max(0, 122 * f), 16, 6); x.fill();
+  tex.needsUpdate = true;
+}
+function gaugeSprite() {
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 64;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(0.8, 0.4, 1); sp.renderOrder = 21; sp.visible = false;
+  sp.userData = { cv, tex, last: -1 };
+  return sp;
+}
+function drawGauge(u) {
+  const sp = u.gauge, { cv, tex } = sp.userData, x = cv.getContext('2d');
+  const key = u.analyzed ? 2 : Math.round(u.analyze * 40) / 40;
+  if (key === sp.userData.last) return;
+  sp.userData.last = key;
+  sp.visible = u.analyzed || u.analyze > 0.01;
+  x.clearRect(0, 0, 128, 64);
+  if (u.analyzed) {
+    x.fillStyle = '#e8573f'; x.beginPath(); x.roundRect(14, 12, 100, 40, 20); x.fill();
+    x.font = "30px Jua, 'Malgun Gothic', sans-serif"; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#fff'; x.fillText('약점', 64, 33);
+  } else {
+    x.lineWidth = 9; x.strokeStyle = 'rgba(20,24,34,0.75)';
+    x.beginPath(); x.arc(64, 32, 22, 0, Math.PI * 2); x.stroke();
+    x.strokeStyle = '#ffd36b';
+    x.beginPath(); x.arc(64, 32, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * u.analyze); x.stroke();
+  }
   tex.needsUpdate = true;
 }
 function popText(pos, text, color, big) {
@@ -468,16 +519,21 @@ function createUnit(key, q, r) {
   const sp = hpSprite();
   sp.position.y = 1.45;
   root.add(sp);
+  const gauge = gaugeSprite();
+  gauge.position.y = 1.8;
+  root.add(gauge);
   const cell = cellAt(q, r);
   root.position.copy(cellPos(cell));
   root.rotation.y = def.team === 0 ? Math.PI : 0;
+  root.visible = !def.ambush;
   boardRoot.add(root);
   const clips = {};
   g.animations.forEach(c => { clips[c.name] = c; });
-  const u = { key, def, team: def.team, hp: def.hp, maxHp: def.hp, cell, root, model, ringMat, hpSprite: sp,
-    mixer: new THREE.AnimationMixer(model), clips, current: null, moved: false, acted: false, alive: true, hit };
+  const u = { key, def, team: def.team, hp: def.hp, maxHp: def.hp, cell, root, model, ringMat, hpSprite: sp, gauge,
+    mixer: new THREE.AnimationMixer(model), clips, current: null, moved: false, acted: false, alive: true, hit,
+    hidden: !!def.ambush, stunned: false, ambushBonus: false, analyze: 0, analyzed: false };
   hit.userData.unit = u;
-  hitboxes.push(hit);
+  if (!u.hidden) hitboxes.push(hit);
   cell.unit = u;
   drawHp(u);
   units.push(u);
@@ -499,6 +555,29 @@ function face(u, cell) {
   if (Math.abs(dx) + Math.abs(dz) > 0.001) u.root.rotation.y = Math.atan2(dx, dz);
 }
 const alive = (team) => units.filter(u => u.alive && u.team === team);
+const visibleAlive = (team) => units.filter(u => u.alive && u.team === team && !u.hidden);
+
+function reveal(u, byPlayer) {
+  if (!u.hidden) return;
+  u.hidden = false;
+  u.root.visible = true;
+  hitboxes.push(u.hit);
+  const b = u.cell.bush;
+  if (b) {
+    burst(cellPos(u.cell).setY(TOP + 0.8), M.leaf2, 16, 1.6, 1.8);
+    tween(500, k => { b.scale.set(1 - k * 0.55, 1 - k * 0.65, 1 - k * 0.55); });
+  }
+  play(u, u.def.anim.idle);
+  if (byPlayer) {
+    u.stunned = true;
+    toast('매복 해골 발견! 이번 라운드에는 기습하지 못해요', 3000);
+    popText(u.root.position.clone().add(new THREE.Vector3(0, 1.7, 0)), '발견!', '#ffd36b', true);
+    tone(523, 0.12, 'triangle', 0.12); setTimeout(() => tone(784, 0.25, 'triangle', 0.12), 110);
+    buzz([30, 40, 30]);
+  }
+  updateCount();
+  refreshHL();
+}
 
 /* ---------- movement / targeting ---------- */
 function reachable(u) {
@@ -520,7 +599,14 @@ function pathTo(reach, cell) {
   for (let c = cell; c && reach.get(c).prev; c = reach.get(c).prev) path.unshift(c);
   return path;
 }
-const targetsFrom = (u, cell) => units.filter(t => t.alive && t.team !== u.team && hexDist(cell, t.cell) <= u.def.range);
+const targetsFrom = (u, cell) => units.filter(t => t.alive && !t.hidden && t.team !== u.team && hexDist(cell, t.cell) <= u.def.range);
+function threatCells() {
+  const set = new Set();
+  visibleAlive(1).forEach(e => {
+    reachable(e).forEach((_, c) => cells.forEach(x => { if (!x.blocked && hexDist(c, x) <= e.def.range) set.add(x); }));
+  });
+  return set;
+}
 
 async function moveAlong(u, path) {
   if (!path.length) return;
@@ -566,9 +652,14 @@ async function attack(u, t) {
   const d = play(u, u.def.anim.attack, true) * 1000;
   await wait(d * (u.def.shot ? 0.4 : 0.45));
   if (u.def.shot) await projectile(u, t, u.def.shot);
-  const crit = Math.random() < 0.15;
+  const crit = Math.random() < (t.analyzed && u.team === 0 ? 0.5 : 0.15);
   let dmg = u.def.atk + (Math.random() < 0.5 ? 1 : 0);
   if (crit) dmg *= 2;
+  if (u.ambushBonus) {
+    u.ambushBonus = false;
+    dmg *= 2;
+    popText(t.root.position.clone().add(new THREE.Vector3(0, 2.3, 0)), '기습!', '#c07af5', true);
+  }
   hurt(t, dmg, crit);
   await wait(Math.max(250, d * 0.45));
   if (u.alive) play(u, u.def.anim.idle);
@@ -592,8 +683,10 @@ function die(t) {
   t.alive = false;
   t.cell.unit = null;
   t.hpSprite.visible = false;
+  t.gauge.visible = false;
   t.ringMat.opacity = 0;
-  hitboxes.splice(hitboxes.indexOf(t.hit), 1);
+  const hi = hitboxes.indexOf(t.hit);
+  if (hi >= 0) hitboxes.splice(hi, 1);
   play(t, t.def.anim.die, true);
   tone(140, 0.5, 'triangle', 0.14, 0.4);
   updateCount();
@@ -614,7 +707,22 @@ function toast(msg, ms = 2200) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 const setHint = (s) => { $('hint').textContent = s; };
-function updateCount() { $('count').textContent = `영웅 ${alive(0).length} · 해골 ${alive(1).length}`; }
+function updateCount() {
+  const hidden = alive(1).length - visibleAlive(1).length;
+  $('count').textContent = `영웅 ${alive(0).length} · 해골 ${visibleAlive(1).length}${hidden ? '+?' : ''}`;
+}
+let viewMode = 'mid';
+const MODE_TEXT = {
+  far: '전략 시야 · 보라색 칸 = 해골이 다음 턴에 공격할 수 있는 곳',
+  mid: '기본 시야 · 멀리서 보면 전략 시야, 가까이 대면 근접 시야',
+  near: '근접 시야 · 해골을 화면 가운데 두고 2초 유지하면 약점 분석',
+};
+function updateModeBadge() {
+  const m = $('mode');
+  m.textContent = MODE_TEXT[viewMode];
+  m.classList.toggle('far', viewMode === 'far');
+  m.classList.toggle('near', viewMode === 'near');
+}
 function setTurnUI() {
   const t = $('turn');
   t.textContent = state.over ? '전투 끝' : state.turn === 0 ? '내 턴' : '해골의 턴';
@@ -631,12 +739,16 @@ function showUnit(u) {
   const f = u.hp / u.maxHp, bar = $('uHp');
   bar.style.width = `${f * 100}%`;
   bar.classList.toggle('low', f <= 0.35);
-  $('uStats').innerHTML = `<span>체력 ${u.hp}/${u.maxHp}</span><span>공격 ${u.def.atk}</span><span>이동 ${u.def.move}</span><span>사거리 ${u.def.range}</span>`;
+  $('uStats').innerHTML = `<span>체력 ${u.hp}/${u.maxHp}</span><span>공격 ${u.def.atk}</span><span>이동 ${u.def.move}</span><span>사거리 ${u.def.range}</span>`
+    + (u.analyzed ? '<span style="color:#c0392b">약점</span>' : '');
 }
 
-const HL = { move: 0x9fe3ff, target: 0xff5a4a, sel: 0xffd36b };
+const HL = { move: 0x9fe3ff, target: 0xff5a4a, sel: 0xffd36b, threat: 0xb05cf0 };
 function refreshHL() {
   cells.forEach(c => { c.hl.material.opacity = 0; });
+  if (viewMode === 'far' && state.turn === 0 && !state.over && !state.busy) {
+    threatCells().forEach(c => { c.hl.material.color.setHex(HL.threat); c.hl.material.opacity = 0.35; });
+  }
   const s = state.sel;
   if (!s) return;
   if (state.reach) state.reach.forEach((_, c) => { if (c !== s.cell) { c.hl.material.color.setHex(HL.move); c.hl.material.opacity = 0.7; } });
@@ -669,7 +781,8 @@ function finishUnit(u) {
 
 async function onTap(cell, unitHit) {
   if (!cell) return;
-  const u = unitHit || cell.unit;
+  let u = unitHit || cell.unit;
+  if (u && u.hidden) u = null;
   if (state.over || state.busy || state.turn !== 0) { if (u) showUnit(u); return; }
   if (u && u.team === 0) {
     if (u.acted) { showUnit(u); toast('이미 행동한 영웅이에요'); return; }
@@ -717,7 +830,22 @@ async function enemyPhase() {
   await wait(600);
   for (const e of alive(1)) {
     if (state.over) return;
+    if (e.hidden) {
+      if (state.round < 2) continue;
+      reveal(e, false);
+      toast('덤불 속에서 매복 해골이 튀어나왔다! 기습!', 3000);
+      tone(120, 0.6, 'sawtooth', 0.1, 0.5);
+      buzz([60, 40, 60]);
+      e.ambushBonus = true;
+      await wait(700);
+    } else if (e.stunned) {
+      e.stunned = false;
+      popText(e.root.position.clone().add(new THREE.Vector3(0, 1.7, 0)), '허둥지둥', '#ffffff', false);
+      await wait(500);
+      continue;
+    }
     await enemyAct(e);
+    e.ambushBonus = false;
     if (checkEnd()) return;
     await wait(250);
   }
@@ -725,6 +853,7 @@ async function enemyPhase() {
   state.turn = 0; state.busy = false;
   alive(0).forEach(h => { h.acted = false; h.moved = false; h.ringMat.color.copy(HERO_RING); });
   setTurnUI();
+  refreshHL();
   setHint('영웅을 탭해서 고르세요.');
   toast(`${state.round}라운드 시작!`);
 }
@@ -752,6 +881,12 @@ async function enemyAct(e) {
 
 function checkEnd() {
   const h = alive(0).length, f = alive(1).length;
+  if (h && f && !visibleAlive(1).length) {
+    const hid = alive(1).find(u => u.hidden);
+    reveal(hid, false);
+    toast('마지막 해골이 덤불에서 튀어나왔다!', 3000);
+    return false;
+  }
   if (h && f) return false;
   state.over = true; state.busy = true;
   deselect(); setTurnUI();
@@ -772,6 +907,7 @@ function startBattle() {
   units.splice(0).forEach(u => { boardRoot.remove(u.root); u.mixer.stopAllAction(); });
   hitboxes.length = 0;
   cells.forEach(c => { c.unit = null; });
+  bushes.forEach(b => b.scale.setScalar(1));
   Object.assign(state, { turn: 0, round: 1, sel: null, busy: true, over: false, reach: null, targets: [] });
   $('end').hidden = true; $('unitCard').hidden = true; $('waitBtn').disabled = true;
   LINEUP.forEach(([k, q, r]) => createUnit(k, q, r));
@@ -789,7 +925,9 @@ function startBattle() {
   setTimeout(() => {
     alive(1).forEach(u => play(u, u.def.anim.idle));
     state.busy = false;
-    setHint('영웅을 탭해서 고르세요. 폰을 가까이 대면 캐릭터를 자세히 볼 수 있어요.');
+    refreshHL();
+    setHint('영웅을 탭해서 고르세요. 어딘가에 해골이 한 마리 더 숨어 있어요. 낮은 각도로 살펴보세요!');
+    toast('덤불 어딘가가 수상하다… 낮게 들여다보세요', 3500);
   }, Math.max(1500, spawnDur * 1000));
 }
 $('again').addEventListener('click', startBattle);
@@ -805,6 +943,16 @@ function pickFromRay() {
   return [o.userData.cell, null];
 }
 let down = null;
+// Double-click / double-tap a unit to orbit around it (desktop stand-in for leaning in with the phone)
+canvas.addEventListener('dblclick', (e) => {
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const [, u] = pickFromRay();
+  const from = controls.target.clone();
+  const to = u ? u.root.position.clone().setY(TOP + 0.6) : new THREE.Vector3(0, TOP, 0.6);
+  tween(500, k => controls.target.lerpVectors(from, to, k));
+  toast(u ? `${u.def.name}에 초점 · 휠로 가까이 다가가 보세요` : '전장 전체로 초점');
+});
 canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', (e) => {
   if (!down) return;
@@ -893,12 +1041,73 @@ function arFrame(frame) {
   } else reticle.visible = false;
 }
 
+/* ---------- camera-driven rules: distance, angle, aim ---------- */
+const camW = new THREE.Vector3(), camL = new THREE.Vector3(), fwdL = new THREE.Vector3();
+const invQ = new THREE.Quaternion(), tmpL = new THREE.Vector3(), toL = new THREE.Vector3();
+const CENTER = new THREE.Vector3(0, TOP, 0);
+function updateCameraRules(dt, t) {
+  if (renderer.xr.isPresenting && !placed) return;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(camW);
+  camL.copy(camW); boardRoot.worldToLocal(camL);
+  cam.getWorldDirection(fwdL);
+  boardRoot.getWorldQuaternion(invQ).invert();
+  fwdL.applyQuaternion(invQ).normalize();
+
+  // ① distance → view mode
+  let dn = Infinity;
+  units.forEach(u => {
+    if (!u.alive || u.hidden) return;
+    tmpL.copy(u.root.position).setY(TOP + 0.6);
+    dn = Math.min(dn, tmpL.distanceTo(camL));
+  });
+  const mode = dn < NEAR_DIST ? 'near' : camL.distanceTo(CENTER) > FAR_DIST ? 'far' : 'mid';
+  if (mode !== viewMode) { viewMode = mode; updateModeBadge(); if (!state.busy) refreshHL(); }
+  const show = mode === 'near' ? 0 : 1;
+  units.forEach(u => {
+    if (!u.alive) return;
+    const m = u.hpSprite.material;
+    m.opacity += (show - m.opacity) * Math.min(1, dt * 6);
+    u.ringMat.opacity = 0.85 * m.opacity;
+  });
+
+  // ② low angle → spot the ambusher hiding in the bush
+  units.forEach(u => {
+    if (!u.alive || !u.hidden || state.over) return;
+    const dx = camL.x - u.root.position.x, dz = camL.z - u.root.position.z, dy = camL.y - (TOP + 0.5);
+    const horiz = Math.hypot(dx, dz);
+    if (horiz < 10 && Math.atan2(dy, horiz) * 180 / Math.PI < AMBUSH_ELEV) reveal(u, true);
+    else if (u.cell.bush) u.cell.bush.rotation.z = Math.sin(t * 0.9) > 0.92 ? Math.sin(t * 28) * 0.05 : 0;
+  });
+
+  // ③ steady close look → analyze weak point
+  units.forEach(u => {
+    if (!u.alive || u.hidden || u.team !== 1 || u.analyzed) return;
+    tmpL.copy(u.root.position).setY(TOP + 0.6);
+    toL.subVectors(tmpL, camL);
+    const d = toL.length();
+    const looking = !state.over && d < NEAR_DIST && toL.normalize().dot(fwdL) > 0.94;
+    u.analyze = looking ? Math.min(1, u.analyze + dt / ANALYZE_TIME) : Math.max(0, u.analyze - dt * 0.6);
+    if (looking && Math.random() < dt * 6) tone(900 + u.analyze * 600, 0.04, 'sine', 0.025);
+    if (u.analyze >= 1) {
+      u.analyzed = true;
+      popText(u.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), '약점 발견!', '#ff8a6a', true);
+      toast(`${u.def.name}의 약점 발견! 이 해골에게 치명타 확률 50%`, 3000);
+      tone(660, 0.12, 'triangle', 0.12); setTimeout(() => tone(990, 0.3, 'triangle', 0.12), 110);
+      buzz([20, 30, 60]);
+      showUnit(u);
+    }
+    drawGauge(u);
+  });
+}
+
 /* ---------- loop ---------- */
 const clock = new THREE.Clock();
 renderer.setAnimationLoop((_, frame) => {
   const dt = Math.min(clock.getDelta(), 0.05), now = performance.now(), t = now / 1000;
   updateTweens(now);
   units.forEach(u => u.mixer.update(dt));
+  updateCameraRules(dt, t);
   updateWater(t);
   updateParticles(dt);
   clouds.rotation.y = t * 0.03;
