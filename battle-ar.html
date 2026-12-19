@@ -568,6 +568,7 @@ function reveal(u, byPlayer) {
     tween(500, k => { b.scale.set(1 - k * 0.55, 1 - k * 0.65, 1 - k * 0.55); });
   }
   play(u, u.def.anim.idle);
+  if (state.turn === 0 && !state.busy) setHint('영웅을 탭해서 고르세요. 해골에 폰을 바짝 대고 2초 바라보면 약점을 찾을 수 있어요.');
   if (byPlayer) {
     u.stunned = true;
     toast('매복 해골 발견! 이번 라운드에는 기습하지 못해요', 3000);
@@ -743,11 +744,11 @@ function showUnit(u) {
     + (u.analyzed ? '<span style="color:#c0392b">약점</span>' : '');
 }
 
-const HL = { move: 0x9fe3ff, target: 0xff5a4a, sel: 0xffd36b, threat: 0xb05cf0 };
+const HL = { move: 0x9fe3ff, target: 0xff5a4a, sel: 0xffd36b, threat: 0xd27bff };
 function refreshHL() {
   cells.forEach(c => { c.hl.material.opacity = 0; });
   if (viewMode === 'far' && state.turn === 0 && !state.over && !state.busy) {
-    threatCells().forEach(c => { c.hl.material.color.setHex(HL.threat); c.hl.material.opacity = 0.35; });
+    threatCells().forEach(c => { c.hl.material.color.setHex(HL.threat); c.hl.material.opacity = 0.6; });
   }
   const s = state.sel;
   if (!s) return;
