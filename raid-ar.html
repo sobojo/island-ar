@@ -104,6 +104,7 @@ body {
   background: var(--gold); color: #3a2a08;
 }
 .btn.ghost { background: #2b2418; color: var(--ink); }
+a.btn { display: block; text-align: center; text-decoration: none; margin: 4px 0 8px; }
 .btn:disabled { opacity: .45; cursor: default; }
 .lbar { height: 10px; border-radius: 6px; background: rgba(43, 36, 24, 0.15); overflow: hidden; }
 .lbar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
@@ -125,7 +126,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 <div id="hud">
   <div class="topcol">
     <div class="bossbar glass" id="bossbar" hidden>
-      <div class="row1"><span>해골 거인</span><span class="phase" id="phase">1페이즈</span></div>
+      <div class="row1"><span id="bossName">해골 거인</span><span class="phase" id="phase">1페이즈</span></div>
       <div class="bar"><i id="bossHp"></i></div>
     </div>
     <div class="status glass" id="status">구역 안으로 들어가면 보스가 깨어나요</div>
@@ -150,8 +151,9 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   <div id="toast" class="glass" role="status" aria-live="polite"></div>
   <div class="overlay" id="intro">
     <div class="ocard">
-      <h2>해골 거인 레이드</h2>
-      <p>15m × 15m 평평한 빈 공간(운동장, 넓은 홀)이 필요해요. 구역 입구를 정하고 안으로 걸어 들어가면 5.5m 해골 거인이 깨어나요.</p>
+      <h2 id="introTitle">해골 거인 레이드</h2>
+      <p>15m × 15m 평평한 빈 공간(운동장, 넓은 홀)이 필요해요. 구역 입구를 정하고 안으로 걸어 들어가면 5.5m <span class="bname">해골 거인</span>이 깨어나요.</p>
+      <a class="btn ghost" id="bossSwitch" href="?boss=stone">보스 바꾸기: 돌 거인 (AI 생성 모델)</a>
       <ul>
         <li><b>공격</b>: 조준점으로 겨누고 탭. 등 뒤 <b>파란 핵</b>은 3배 데미지</li>
         <li><b>방패</b>: 앞에 에너지 방패. 공격 1번을 막아요</li>
@@ -165,7 +167,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       <button class="btn" id="arStart" disabled>AR로 시작 (Android Chrome)</button>
       <button class="btn ghost" id="pcStart" disabled>화면으로 미리 해보기</button>
       <small id="pcHelp">PC: WASD 이동 · 드래그 시점 · 클릭/스페이스 공격 · Q 방패 · E 번개 · R 회복 · C 숙이기</small>
-      <small>캐릭터: KayKit by Kay Lousberg (CC0)</small>
+      <small id="credit">캐릭터: KayKit by Kay Lousberg (CC0)</small>
     </div>
   </div>
   <div class="overlay" id="end" hidden>
@@ -198,6 +200,10 @@ const nowS = () => performance.now() / 1000;
 const HALF = 7.5;              // arena is 15m x 15m
 const BOSS_SCALE = 2.53;       // ~5.5m tall
 const BS = BOSS_SCALE / 1.1;
+// ?boss=stone → AI-generated stone giant (static mesh, 1m tall, no rig): procedural motion instead of clips
+const STONE = new URLSearchParams(location.search).get('boss') === 'stone';
+const BOSS_NAME = STONE ? '돌 거인' : '해골 거인';
+const BOSS_FILE = STONE ? 'assets/stone_giant.glb' : 'assets/Skeleton_Warrior.glb';
 const BOSS_HP = 600;
 const DMG_BODY = 8, DMG_WEAK = 30, DMG_BOLT = 60;
 const FIRE_COOLDOWN = 0.4;
@@ -497,8 +503,13 @@ function makeSword() {
 let swordGlows = [];
 function buildBoss() {
   if (boss.root) arena.remove(boss.root);
-  const model = cloneSkinned(bossTpl.scene);
-  model.scale.setScalar(BOSS_SCALE);
+  const model = STONE ? bossTpl.scene.clone() : cloneSkinned(bossTpl.scene);
+  model.scale.setScalar(STONE ? 5.5 : BOSS_SCALE);
+  if (STONE) {
+    // bulky body: wider hit cylinder, weak core just outside it on the back
+    bodyHit.scale.set(1.9, 1, 1.9);
+    coreGroup.position.set(0, 5.5 * 0.62, -(0.45 * BS * 1.9 + 0.15));
+  }
   const mats = new Set();
   let hand = null;
   model.traverse(o => {
@@ -529,7 +540,12 @@ function setPhaseColor(p) {
   aura.material.color.setHex(c); auraGlow.material.color.setHex(p === 1 ? 0x7a2cff : 0xc01a3a);
   swordGlows.forEach(s => s.material.color.setHex(c));
 }
+let procAnim = 'Idle', procT0 = 0;
 function play(name, once = false, fade = 0.2) {
+  if (STONE) {
+    procAnim = name; procT0 = nowS();
+    return { Spawn_Ground_Skeletons: 1.8, Taunt: 1.8, Death_C_Skeletons: 2.2 }[name] || 0.8;
+  }
   const clip = boss.clips[name] || boss.clips.Idle;
   const a = boss.mixer.clipAction(clip);
   a.reset(); a.enabled = true; a.setEffectiveTimeScale(1); a.setEffectiveWeight(1);
@@ -632,7 +648,7 @@ function spawnBoss() {
   aura.scale.setScalar(0.01);
   tween(1200, k => aura.scale.setScalar(Math.max(0.01, k)));
   noise(1.4, 0.18); tone(55, 1.6, 'sawtooth', 0.12, 0.7); buzz([80, 60, 120]);
-  alertText('해골 거인이 깨어났다!', true, d * 1000);
+  alertText(`${BOSS_NAME}이 깨어났다!`, true, d * 1000);
   setStatus('등 뒤 파란 핵을 노리세요 · 빨간 마법진은 걸어서 빠져나가기');
   G.nextAttack = nowS() + d + 1.5;
   setTimeout(() => { if (boss.alive) play('Idle_Combat'); }, d * 1000);
@@ -676,7 +692,7 @@ function killBoss() {
 function showEnd(win) {
   alertText('');
   $('endTitle').textContent = win ? '레이드 성공!' : '레이드 실패';
-  $('endSub').textContent = win ? `남은 체력 ${Math.round(G.me)}. 해골 거인을 쓰러뜨렸어요.` : `보스 남은 체력 ${Math.max(0, Math.round(boss.hp))} / ${BOSS_HP}`;
+  $('endSub').textContent = win ? `남은 체력 ${Math.round(G.me)}. ${BOSS_NAME}을 쓰러뜨렸어요.` : `보스 남은 체력 ${Math.max(0, Math.round(boss.hp))} / ${BOSS_HP}`;
   $('endCheck').textContent = G.flags ? `움직임 의심 ${G.flags}회 → 이번 기록은 랭킹에서 제외돼요.` : (G.ar ? '움직임 검증 통과 · 랭킹 등록 가능' : '화면 모드 기록은 랭킹에 등록되지 않아요.');
   $('end').hidden = false;
 }
@@ -974,8 +990,29 @@ function updateAttack(now) {
 }
 
 let emberT = 0;
+/* stand-in body language for the rigless stone giant (moves the model inside its root) */
+function updateProcAnim(t) {
+  if (!STONE || !boss.model) return;
+  const e = t - procT0, H = 5.5, m = boss.model, clamp = (v) => Math.min(1, Math.max(0, v));
+  let px = 0, py = 0, rx = 0, ry = 0, rz = 0, sy = 1;
+  switch (procAnim) {
+    case 'Spawn_Ground_Skeletons': { let k = clamp(e / 1.8); k = 1 - Math.pow(1 - k, 3); py = -H * (1 - k); rz = Math.sin(e * 28) * 0.045 * (1 - k); break; }
+    case 'Spellcast_Raise': rx = -0.16 * clamp(e / 0.6); px = Math.sin(e * 47) * 0.006 * H; break;
+    case 'Spellcast_Summon': rx = 0.12 * clamp(e / 0.4); sy = 1 + 0.03 * Math.sin(e * 8); break;
+    case '2H_Melee_Attack_Spin': { const k = clamp(e / 0.45); ry = (k * k * (3 - 2 * k)) * Math.PI * 2; rx = 0.09; break; }
+    case 'Hit_B': rx = -0.19 * Math.max(0, 1 - e / 0.5); px = Math.sin(e * 60) * 0.01 * H * Math.max(0, 1 - e / 0.4); break;
+    case 'Taunt': { const k = clamp(e / 1.8); sy = 1 + 0.07 * Math.sin(k * Math.PI); rx = -0.14 * Math.sin(k * Math.PI); px = Math.sin(e * 45) * 0.012 * H * (1 - k); break; }
+    case 'Death_C_Skeletons': { let k = clamp(e / 2.2); k *= k; rx = -1.4 * k; py = -0.3 * H * k; break; }
+    default: sy = 1 + 0.012 * Math.sin(t * 1.6); // breathing
+  }
+  m.position.set(px, py, 0);
+  m.rotation.set(rx, ry, rz);
+  m.scale.set(5.5, 5.5 * sy, 5.5);
+}
+
 function updateBossFx(dt, t) {
   if (!boss.root || !boss.root.visible) return;
+  updateProcAnim(t);
   aura.rotation.y = t * (boss.phase === 1 ? 0.25 : 0.6);
   coreRune.rotation.z = t * 1.5;
   weak.rotation.y = t * 2;
@@ -1197,7 +1234,16 @@ addEventListener('resize', () => {
 /* ---------- load boss ---------- */
 camera.rotation.set(pitch, yaw, 0, 'YXZ');
 updateMeUI();
-new GLTFLoader().loadAsync('assets/Skeleton_Warrior.glb', (xhr) => {
+if (STONE) {
+  document.title = '돌 거인 레이드';
+  $('introTitle').textContent = '돌 거인 레이드';
+  $('bossName').textContent = BOSS_NAME;
+  document.querySelectorAll('.bname').forEach(s => { s.textContent = BOSS_NAME; });
+  $('bossSwitch').textContent = '보스 바꾸기: 해골 거인';
+  $('bossSwitch').href = '?';
+  $('credit').textContent = '돌 거인: Tripo AI로 생성한 테스트 모델 (비상업 테스트용) · 해골 거인: KayKit (CC0)';
+}
+new GLTFLoader().loadAsync(BOSS_FILE, (xhr) => {
   $('lbar').style.width = Math.min(100, Math.round(xhr.loaded / (xhr.total || 4.9e6) * 100)) + '%';
 }).then(g => {
   bossTpl = g;
