@@ -1,0 +1,740 @@
+<title>떠오르는 섬 쟁탈전</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap">
+<style>
+/* Layout: full-bleed 3D diorama; glass HUD pinned to top (score) and bottom (hand). Single deliberate "sunny sky" look. */
+:root {
+  --sky-top: #7db4e4;
+  --sky-bottom: #f6d6a3;
+  --ink: #fffaf0;
+  --panel: rgba(24, 32, 46, 0.62);
+  --card: rgba(250, 244, 230, 0.95);
+  --card-ink: #2b2418;
+  --blue: #4a86f0;
+  --red: #e8573f;
+  --gold: #ffd36b;
+  --display: 'Jua', 'Gowun Dodum', 'Malgun Gothic', system-ui, sans-serif;
+  --body: 'Gowun Dodum', 'Malgun Gothic', system-ui, sans-serif;
+  color-scheme: light;
+}
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+  color: var(--ink);
+  font-family: var(--body);
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
+}
+#c { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+#hud {
+  position: fixed; inset: 0; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.score, .turn, .hint, .help {
+  background: var(--panel);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.score {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 14px; border-radius: 999px;
+  font-family: var(--display); font-size: 17px;
+  transition: box-shadow .2s;
+}
+.score b { font-size: 24px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.score .dot { width: 12px; height: 12px; border-radius: 50%; }
+.score.blue .dot { background: var(--blue); }
+.score.red .dot { background: var(--red); }
+.score.active { box-shadow: 0 0 0 2px var(--gold); }
+.turn { font-family: var(--display); font-size: 16px; padding: 6px 14px; border-radius: 999px; text-align: center; }
+.bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.hint { margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; max-width: 30em; text-align: center; }
+.hand { display: flex; gap: 12px; }
+.card {
+  pointer-events: auto; cursor: pointer;
+  width: 100px; padding: 10px 8px 8px;
+  border-radius: 14px; border: 2px solid transparent;
+  background: var(--card); color: var(--card-ink);
+  font-family: var(--display);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  transition: transform .15s, border-color .15s, opacity .2s;
+}
+.card svg { width: 42px; height: 42px; }
+.card .name { font-size: 18px; }
+.card .pow { font-family: var(--body); font-size: 12px; letter-spacing: .04em; }
+.card.sel { border-color: var(--gold); transform: translateY(-6px); box-shadow: 0 8px 20px rgba(0,0,0,.25); }
+.hand.wait .card { opacity: .5; cursor: default; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.btn {
+  pointer-events: auto; cursor: pointer;
+  font-family: var(--display); font-size: 16px;
+  padding: 8px 18px; border-radius: 999px; border: 0;
+  background: var(--gold); color: #3a2a08;
+}
+.btn.ghost { background: var(--panel); color: var(--ink); }
+.help { font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+.end {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: rgba(15, 20, 30, 0.45); pointer-events: auto;
+}
+.endcard {
+  background: var(--card); color: var(--card-ink);
+  padding: 24px 28px; border-radius: 20px; text-align: center;
+  max-width: min(320px, calc(100% - 32px));
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.endcard h2 { font-family: var(--display); font-weight: 400; font-size: 32px; margin: 0; text-wrap: balance; }
+.endcard p { margin: 0 0 8px; }
+#toast {
+  position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 68px);
+  transform: translateX(-50%);
+  background: var(--panel); color: var(--ink);
+  padding: 8px 16px; border-radius: 999px;
+  font-family: var(--display); font-size: 16px;
+  max-width: calc(100% - 32px); text-align: center;
+  opacity: 0; transition: opacity .25s; pointer-events: none;
+}
+#toast.show { opacity: 1; }
+button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+@media (max-width: 380px) { .card { width: 88px; } .score { padding: 6px 10px; } }
+@media (prefers-reduced-motion: reduce) { .card, #toast, .score { transition: none; } }
+</style>
+
+<canvas id="c" aria-label="섬 쟁탈전 게임 보드"></canvas>
+<div id="hud">
+  <div class="top">
+    <div class="score blue active" id="scBlue"><span class="dot"></span><span>나</span><b id="sBlue">2</b></div>
+    <div class="turn" id="turn">내 차례</div>
+    <div class="score red" id="scRed"><b id="sRed">2</b><span>AI</span><span class="dot"></span></div>
+  </div>
+  <div class="bottom">
+    <p class="hint" id="hint">카드를 고르고 빈 바다 칸을 탭하세요. 바로 옆의 상대 땅 중 <b>힘이 더 약한 땅</b>을 빼앗아요.</p>
+    <div class="hand" id="hand"></div>
+    <div class="row">
+      <button class="btn" id="arBtn" hidden>AR로 테이블에 놓기</button>
+      <button class="btn ghost" id="arExit" hidden>AR 종료</button>
+      <span class="help" id="help">드래그로 회전 · 핀치/휠로 확대</span>
+    </div>
+  </div>
+  <div class="end" id="end" hidden>
+    <div class="endcard">
+      <h2 id="endTitle">승리!</h2>
+      <p id="endSub"></p>
+      <button class="btn" id="again">한 판 더</button>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SPEED = reduced ? 0.35 : 1;
+
+/* ---------- renderer / scene ---------- */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.xr.enabled = true;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.01, 200);
+camera.position.set(0, 14, 14.5);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 0, 0.6);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 9;
+controls.maxDistance = 30;
+controls.maxPolarAngle = Math.PI * 0.42;
+
+const boardRoot = new THREE.Group();
+scene.add(boardRoot);
+
+boardRoot.add(new THREE.HemisphereLight(0xe3f2ff, 0x6b5a3a, 1.15));
+const sun = new THREE.DirectionalLight(0xfff0d2, 2.3);
+sun.position.set(7, 14, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = 0.02;
+boardRoot.add(sun, sun.target);
+function setShadowScale(s) {
+  const c = sun.shadow.camera;
+  c.left = -10 * s; c.right = 10 * s; c.top = 10 * s; c.bottom = -10 * s;
+  c.near = 0.5 * s; c.far = 40 * s;
+  c.updateProjectionMatrix();
+}
+setShadowScale(1);
+
+/* ---------- materials / geometries ---------- */
+const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...extra });
+const M = {
+  wood: std(0x8a5a33), woodDark: std(0x5e3b20), sand: std(0xe8d29a),
+  dirt: std(0x8a6a45), grass: std(0x8fd162), grassDark: std(0x5fae4e), mtnGrass: std(0xa4b57c),
+  rock: std(0x8f918b), snow: std(0xf6f8fb), trunk: std(0x7a5232), leaf: std(0x3f9a4a), leaf2: std(0x58b45a),
+  stone: std(0xcfc8b8), flowerY: std(0xffe27a), flowerW: std(0xffffff), pebble: std(0xb9b2a3),
+  drop: std(0xe8fbff, { roughness: 0.3 }), spark: std(0xffd36b, { emissive: 0xffb020, emissiveIntensity: 0.8 }),
+  cloud: std(0xffffff, { roughness: 1 }),
+};
+const OWNER = [
+  std(0x4a86f0, { roughness: 0.6, emissive: 0x4a86f0, emissiveIntensity: 0.15 }),
+  std(0xe8573f, { roughness: 0.6, emissive: 0xe8573f, emissiveIntensity: 0.15 }),
+];
+const G = {
+  col: {},
+  cap: new THREE.CylinderGeometry(0.95, 0.93, 0.14, 6),
+  band: new THREE.CylinderGeometry(0.955, 0.955, 0.09, 6),
+  pole: new THREE.CylinderGeometry(0.022, 0.022, 0.75, 5),
+  flag: new THREE.BoxGeometry(0.34, 0.2, 0.025),
+  trunk: new THREE.CylinderGeometry(0.045, 0.06, 0.24, 5),
+  cone1: new THREE.ConeGeometry(0.27, 0.44, 6),
+  cone2: new THREE.ConeGeometry(0.2, 0.34, 6),
+  mtn: new THREE.ConeGeometry(0.72, 1.3, 6),
+  mtnSmall: new THREE.ConeGeometry(0.42, 0.75, 6),
+  snow: new THREE.ConeGeometry(0.29, 0.5, 6),
+  snowSmall: new THREE.ConeGeometry(0.17, 0.29, 6),
+  flower: new THREE.IcosahedronGeometry(0.055, 0),
+  pebble: new THREE.DodecahedronGeometry(0.08, 0),
+  tower: new THREE.CylinderGeometry(0.28, 0.33, 0.95, 8),
+  roof: new THREE.ConeGeometry(0.38, 0.5, 8),
+  turret: new THREE.CylinderGeometry(0.12, 0.13, 0.55, 6),
+  troof: new THREE.ConeGeometry(0.17, 0.26, 6),
+  spark: new THREE.OctahedronGeometry(0.07, 0),
+  drop: new THREE.IcosahedronGeometry(0.07, 0),
+  slot: new THREE.CylinderGeometry(0.9, 0.9, 0.02, 6),
+  puff: new THREE.IcosahedronGeometry(1, 1),
+};
+const colGeo = (H) => G.col[H] || (G.col[H] = new THREE.CylinderGeometry(0.93, 0.93, H + 0.6, 6));
+
+function mesh(geo, mat, x = 0, y = 0, z = 0, s = 1) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.scale.setScalar(s);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+
+/* ---------- diorama base, water, clouds ---------- */
+const R = 6.9; // water hex radius (vertex distance)
+const BASE_BOTTOM = -1.85;
+{
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.3, R - 0.25, 1.6, 6), [M.wood, M.sand, M.woodDark]);
+  base.rotation.y = Math.PI / 6;
+  base.position.y = -1.05;
+  base.receiveShadow = true; base.castShadow = true;
+  boardRoot.add(base);
+
+  const hex = (r) => { const s = new THREE.Shape(); for (let i = 0; i <= 6; i++) { const a = i * Math.PI / 3; i ? s.lineTo(r * Math.cos(a), r * Math.sin(a)) : s.moveTo(r, 0); } return s; };
+  const frameShape = hex(R + 0.5); frameShape.holes.push(hex(R));
+  const frameGeo = new THREE.ExtrudeGeometry(frameShape, { depth: 0.42, bevelEnabled: false });
+  frameGeo.rotateX(-Math.PI / 2);
+  const frame = new THREE.Mesh(frameGeo, M.woodDark);
+  frame.position.y = -0.27;
+  frame.castShadow = true; frame.receiveShadow = true;
+  boardRoot.add(frame);
+}
+
+const water = (() => {
+  const geo = new THREE.PlaneGeometry(2 * R, 2 * R, 56, 56);
+  geo.rotateX(-Math.PI / 2);
+  const p = geo.attributes.position;
+  const apo = R * Math.cos(Math.PI / 6);
+  const normals = [30, 90, 150, 210, 270, 330].map(d => [Math.cos(d * Math.PI / 180), Math.sin(d * Math.PI / 180)]);
+  const amp = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), z = p.getZ(i);
+    let md = Math.max(...normals.map(([c, s]) => x * c + z * s));
+    if (md > apo) { x *= apo / md; z *= apo / md; md = apo; }
+    p.setXYZ(i, x, 0, z);
+    amp[i] = Math.min(1, (apo - md) / 1.2);
+  }
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3fb4c9, transparent: true, opacity: 0.82, roughness: 0.2, metalness: 0.05, flatShading: true });
+  const m = new THREE.Mesh(geo, mat);
+  m.receiveShadow = true;
+  boardRoot.add(m);
+  return { geo, amp };
+})();
+function updateWater(t) {
+  const p = water.geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    p.setY(i, water.amp[i] * (Math.sin(x * 0.9 + t * 1.6) * 0.06 + Math.cos(z * 1.1 + t * 1.25) * 0.05));
+  }
+  p.needsUpdate = true;
+  water.geo.computeVertexNormals();
+}
+
+const clouds = new THREE.Group();
+boardRoot.add(clouds);
+for (let i = 0; i < 5; i++) {
+  const c = new THREE.Group();
+  const n = 3 + (i % 2);
+  for (let j = 0; j < n; j++) {
+    const s = 0.45 + Math.random() * 0.4;
+    const puff = new THREE.Mesh(G.puff, M.cloud);
+    puff.position.set((j - n / 2) * 0.6, Math.random() * 0.25, (Math.random() - 0.5) * 0.4);
+    puff.scale.setScalar(s);
+    c.add(puff);
+  }
+  const a = (i / 5) * Math.PI * 2 + 0.4;
+  c.position.set(Math.cos(a) * 9.5, 4.2 + (i % 3) * 0.7, Math.sin(a) * 9.5);
+  c.userData.phase = Math.random() * 6;
+  clouds.add(c);
+}
+
+const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.28 }));
+shadowCatcher.position.y = BASE_BOTTOM + 0.01;
+shadowCatcher.receiveShadow = true;
+shadowCatcher.visible = false;
+boardRoot.add(shadowCatcher);
+
+/* ---------- board cells ---------- */
+const SQ3 = Math.sqrt(3), RAD = 3;
+const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+const cells = [];
+const cellMap = new Map();
+const slots = [];
+for (let q = -RAD; q <= RAD; q++) {
+  for (let r = Math.max(-RAD, -q - RAD); r <= Math.min(RAD, -q + RAD); r++) {
+    const cell = { q, r, x: SQ3 * (q + r / 2), z: 1.5 * r, owner: null, type: null, group: null };
+    const slot = new THREE.Mesh(G.slot, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+    slot.position.set(cell.x, 0.1, cell.z);
+    slot.renderOrder = 5;
+    slot.userData.cell = cell;
+    cell.slot = slot;
+    boardRoot.add(slot);
+    slots.push(slot);
+    cells.push(cell);
+    cellMap.set(q + ',' + r, cell);
+  }
+}
+const neighbors = (c) => DIRS.map(([dq, dr]) => cellMap.get((c.q + dq) + ',' + (c.r + dr))).filter(Boolean);
+
+/* ---------- tiles ---------- */
+const TYPES = {
+  plain: { name: '초원', power: 1, color: '#8fd162', edge: '#5e9a3a', H: 0.45 },
+  forest: { name: '숲', power: 2, color: '#3f9a4a', edge: '#276b31', H: 0.6 },
+  mountain: { name: '산', power: 3, color: '#9a9c95', edge: '#686a64', H: 0.75 },
+  castle: { name: '성', power: 99, color: '#cfc8b8', edge: '#8d8676', H: 0.8 },
+};
+function drawType() { const r = Math.random(); return r < 0.45 ? 'plain' : r < 0.8 ? 'forest' : 'mountain'; }
+
+function makeTile(type, owner) {
+  const H = TYPES[type].H;
+  const g = new THREE.Group();
+  const ownerMeshes = [];
+  const own = (m) => { ownerMeshes.push(m); return m; };
+  const top = H + 0.14;
+  g.add(mesh(colGeo(H), type === 'castle' || type === 'mountain' ? M.rock : M.dirt, 0, (H - 0.6) / 2, 0));
+  g.add(own(mesh(G.band, OWNER[owner], 0, H - 0.03, 0)));
+  const capMat = { plain: M.grass, forest: M.grassDark, mountain: M.mtnGrass, castle: M.stone }[type];
+  g.add(mesh(G.cap, capMat, 0, H + 0.07, 0));
+  const rnd = (a) => (Math.random() - 0.5) * a;
+
+  if (type === 'plain') {
+    for (let i = 0; i < 5; i++) g.add(mesh(G.flower, i % 2 ? M.flowerY : M.flowerW, rnd(1.1), top + 0.03, rnd(1.1)));
+    for (let i = 0; i < 2; i++) g.add(mesh(G.pebble, M.pebble, rnd(1.0), top + 0.03, rnd(1.0), 0.8 + Math.random() * 0.6));
+  } else if (type === 'forest') {
+    const spots = [[-0.35, -0.2], [0.3, -0.35], [0.05, 0.35], [-0.45, 0.35], [0.5, 0.2]];
+    spots.forEach(([x, z], i) => {
+      const s = 0.8 + Math.random() * 0.45;
+      const tree = new THREE.Group();
+      tree.add(mesh(G.trunk, M.trunk, 0, 0.12, 0));
+      tree.add(mesh(G.cone1, i % 2 ? M.leaf : M.leaf2, 0, 0.42, 0));
+      tree.add(mesh(G.cone2, i % 2 ? M.leaf2 : M.leaf, 0, 0.66, 0));
+      tree.position.set(x, top, z);
+      tree.scale.setScalar(s);
+      g.add(tree);
+    });
+  } else if (type === 'mountain') {
+    g.add(mesh(G.mtn, M.rock, -0.1, top + 0.65, -0.05));
+    g.add(mesh(G.snow, M.snow, -0.1, top + 1.3 - 0.25, -0.05));
+    g.add(mesh(G.mtnSmall, M.rock, 0.45, top + 0.375, 0.3));
+    g.add(mesh(G.snowSmall, M.snow, 0.45, top + 0.75 - 0.145, 0.3));
+  } else if (type === 'castle') {
+    g.add(mesh(G.tower, M.stone, 0, top + 0.475, 0));
+    g.add(own(mesh(G.roof, OWNER[owner], 0, top + 0.95 + 0.25, 0)));
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3 + 0.5;
+      const x = Math.cos(a) * 0.58, z = Math.sin(a) * 0.58;
+      g.add(mesh(G.turret, M.stone, x, top + 0.275, z));
+      g.add(own(mesh(G.troof, OWNER[owner], x, top + 0.55 + 0.13, z)));
+    }
+  }
+  if (type !== 'castle') {
+    g.add(mesh(G.pole, M.trunk, 0.6, top + 0.375, 0.18));
+    g.add(own(mesh(G.flag, OWNER[owner], 0.6 + 0.18, top + 0.64, 0.18)));
+  }
+  g.userData.ownerMeshes = ownerMeshes;
+  g.rotation.y = Math.floor(Math.random() * 6) * Math.PI / 3;
+  return g;
+}
+function setOwnerLook(g, owner) { g.userData.ownerMeshes.forEach(m => m.material = OWNER[owner]); }
+
+/* ---------- animation + particles ---------- */
+const anims = [];
+function animate(dur, fn, done) { anims.push({ start: performance.now(), dur: dur / SPEED, fn, done }); }
+function updateAnims(now) {
+  for (let i = anims.length - 1; i >= 0; i--) {
+    const a = anims[i];
+    const k = Math.min(1, (now - a.start) / a.dur);
+    a.fn(k);
+    if (k >= 1) { anims.splice(i, 1); a.done && a.done(); }
+  }
+}
+const easeOutBack = (k) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); };
+
+const particles = [];
+function burst(x, y, z, geo, mat, n, speed, up) {
+  if (reduced) n = Math.ceil(n / 3);
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(geo, mat);
+    const a = Math.random() * Math.PI * 2;
+    const s = speed * (0.6 + Math.random() * 0.6);
+    m.position.set(x, y, z);
+    boardRoot.add(m);
+    particles.push({ m, v: new THREE.Vector3(Math.cos(a) * s, up * (0.7 + Math.random() * 0.6), Math.sin(a) * s), life: 0.9 });
+  }
+}
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    p.v.y -= 9 * dt;
+    p.m.position.addScaledVector(p.v, dt);
+    p.m.scale.setScalar(Math.max(0.01, p.life));
+    if (p.life <= 0) { boardRoot.remove(p.m); particles.splice(i, 1); }
+  }
+}
+
+/* ---------- sound ---------- */
+let ac = null;
+function tone(freq, dur, type = 'sine', vol = 0.15, slide = 1) {
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t); o.stop(t + dur);
+  } catch (e) { /* audio unavailable */ }
+}
+const buzz = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { } };
+
+/* ---------- game ---------- */
+const state = { hands: [[], []], sel: 0, turn: 0, busy: false, over: false };
+const $ = (id) => document.getElementById(id);
+
+function spawnTile(cell, type, owner, instant = false) {
+  cell.type = type; cell.owner = owner;
+  const g = makeTile(type, owner);
+  g.position.set(cell.x, instant ? 0 : -1.4, cell.z);
+  cell.group = g;
+  boardRoot.add(g);
+  if (!instant) {
+    burst(cell.x, 0.1, cell.z, G.drop, M.drop, 14, 2.2, 3.2);
+    animate(700, (k) => {
+      const e = easeOutBack(k);
+      g.position.y = -1.4 * (1 - e);
+      g.scale.set(1, 0.4 + 0.6 * e, 1);
+    });
+  }
+}
+
+function flipsFor(cell, type, owner) {
+  const p = TYPES[type].power;
+  return neighbors(cell).filter(n => n.owner !== null && n.owner !== owner && n.type !== 'castle' && TYPES[n.type].power < p);
+}
+
+function flip(cell, owner) {
+  cell.owner = owner;
+  const g = cell.group, baseRot = g.rotation.y;
+  let swapped = false;
+  animate(600, (k) => {
+    g.position.y = Math.sin(k * Math.PI) * 0.8;
+    g.rotation.y = baseRot + k * Math.PI * 2;
+    if (!swapped && k >= 0.5) { swapped = true; setOwnerLook(g, owner); }
+  }, () => {
+    g.rotation.y = baseRot;
+    burst(cell.x, 1.2, cell.z, G.spark, M.spark, 10, 1.6, 2.5);
+  });
+  tone(660, 0.16, 'square', 0.05, 1.5);
+}
+
+function place(cell, type, owner) {
+  return new Promise((res) => {
+    spawnTile(cell, type, owner);
+    tone(150, 0.35, 'triangle', 0.25, 0.5);
+    tone(520, 0.22, 'sine', 0.07, 1.5);
+    buzz(30);
+    setTimeout(() => {
+      const targets = flipsFor(cell, type, owner);
+      targets.forEach((n, i) => setTimeout(() => flip(n, owner), i * 150 / SPEED));
+      if (targets.length) buzz([20, 40, 20]);
+      setTimeout(() => { updateScore(); res(targets.length); }, (targets.length ? targets.length * 150 + 650 : 80) / SPEED);
+    }, 520 / SPEED);
+  });
+}
+
+function counts() {
+  const c = [0, 0];
+  cells.forEach(cl => { if (cl.owner !== null) c[cl.owner]++; });
+  return c;
+}
+function updateScore() {
+  const [b, r] = counts();
+  $('sBlue').textContent = b;
+  $('sRed').textContent = r;
+}
+function setTurn() {
+  $('scBlue').classList.toggle('active', state.turn === 0 && !state.over);
+  $('scRed').classList.toggle('active', state.turn === 1 && !state.over);
+  $('turn').textContent = state.over ? '게임 끝' : state.turn === 0 ? '내 차례' : 'AI 생각 중…';
+  $('hand').classList.toggle('wait', state.turn !== 0 || state.over);
+}
+
+function hexSvg(t) {
+  const pts = [...Array(6)].map((_, i) => { const a = (-90 + 60 * i) * Math.PI / 180; return `${25 + 22 * Math.cos(a)},${25 + 22 * Math.sin(a)}`; }).join(' ');
+  return `<svg viewBox="0 0 50 50" aria-hidden="true"><polygon points="${pts}" fill="${t.color}" stroke="${t.edge}" stroke-width="3" stroke-linejoin="round"/></svg>`;
+}
+function renderHand() {
+  const hand = $('hand');
+  hand.innerHTML = '';
+  state.hands[0].forEach((type, i) => {
+    const t = TYPES[type];
+    const b = document.createElement('button');
+    b.className = 'card' + (i === state.sel ? ' sel' : '');
+    b.id = 'card' + i;
+    b.setAttribute('aria-pressed', i === state.sel);
+    b.innerHTML = `${hexSvg(t)}<span class="name">${t.name}</span><span class="pow">힘 ${'●'.repeat(t.power)}${'○'.repeat(3 - t.power)}</span>`;
+    b.addEventListener('click', () => { if (state.turn !== 0 || state.over) return; state.sel = i; tone(880, 0.06, 'sine', 0.05); renderHand(); });
+    hand.appendChild(b);
+  });
+}
+
+let toastTimer = 0;
+function toast(msg, ms = 2200) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function checkEnd() {
+  if (cells.some(c => c.owner === null)) return false;
+  state.over = true;
+  const [b, r] = counts();
+  $('endTitle').textContent = b > r ? '승리!' : b < r ? '패배…' : '무승부';
+  $('endSub').textContent = `나 ${b}칸 : AI ${r}칸`;
+  $('end').hidden = false;
+  setTurn();
+  if (b > r) { tone(523, 0.18, 'triangle', 0.12); setTimeout(() => tone(659, 0.18, 'triangle', 0.12), 160); setTimeout(() => tone(784, 0.35, 'triangle', 0.12), 320); }
+  return true;
+}
+
+async function playerPlace(cell) {
+  if (state.turn !== 0 || state.busy || state.over) return;
+  if (cell.owner !== null) { toast('이미 땅이 있는 칸이에요'); return; }
+  state.busy = true;
+  const type = state.hands[0][state.sel];
+  state.hands[0][state.sel] = drawType();
+  renderHand();
+  const f = await place(cell, type, 0);
+  if (f) toast(`${f}칸을 빼앗았어요!`);
+  if (checkEnd()) return;
+  state.turn = 1; setTurn();
+  setTimeout(aiTurn, 650 / SPEED);
+}
+
+function aiTurn() {
+  let best = null;
+  cells.filter(c => c.owner === null).forEach(cell => {
+    state.hands[1].forEach((type, hi) => {
+      const p = TYPES[type].power;
+      const flips = flipsFor(cell, type, 1).length;
+      const nb = neighbors(cell);
+      const threat = nb.filter(n => n.owner === null).length * (3 - p) * 0.15
+        + nb.filter(n => n.owner === 0 && TYPES[n.type].power > p).length * 0.4;
+      const score = flips * 3 - threat + (nb.some(n => n.owner === 1) ? 0.3 : 0) + Math.random() * 0.5;
+      if (!best || score > best.score) best = { cell, hi, score };
+    });
+  });
+  const type = state.hands[1][best.hi];
+  state.hands[1][best.hi] = drawType();
+  place(best.cell, type, 1).then(f => {
+    if (f) toast(`AI가 ${f}칸을 빼앗았어요`);
+    if (checkEnd()) return;
+    state.turn = 0; state.busy = false; setTurn();
+  });
+}
+
+function newGame() {
+  cells.forEach(c => { if (c.group) boardRoot.remove(c.group); c.group = null; c.owner = null; c.type = null; });
+  spawnTile(cellMap.get('0,3'), 'castle', 0);
+  spawnTile(cellMap.get('0,-3'), 'castle', 1);
+  setTimeout(() => {
+    spawnTile(cellMap.get('0,2'), 'forest', 0);
+    spawnTile(cellMap.get('0,-2'), 'forest', 1);
+  }, 350);
+  state.hands = [[drawType(), drawType()], [drawType(), drawType()]];
+  state.sel = 0; state.turn = 0; state.busy = false; state.over = false;
+  $('end').hidden = true;
+  renderHand(); updateScore(); setTurn();
+}
+$('again').addEventListener('click', newGame);
+
+/* ---------- picking (mouse / touch) ---------- */
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let hovered = null, down = null;
+function pickAt(x, y) {
+  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects(slots, false)[0];
+  return hit ? hit.object.userData.cell : null;
+}
+canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!down) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  if (moved < 8 && performance.now() - down.t < 400) {
+    const cell = pickAt(e.clientX, e.clientY);
+    if (cell) playerPlace(cell);
+  }
+  down = null;
+});
+canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hovered = pickAt(e.clientX, e.clientY); });
+
+function updateSlots(t) {
+  const myTurn = state.turn === 0 && !state.busy && !state.over;
+  slots.forEach(s => {
+    const c = s.userData.cell;
+    s.material.opacity = (c.owner === null && myTurn) ? (c === hovered ? 0.45 : 0.08 + 0.05 * Math.sin(t * 2.5 + c.x)) : 0;
+  });
+}
+
+/* ---------- WebXR AR ---------- */
+const AR_SCALE = 0.025;
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.08, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+reticle.matrixAutoUpdate = false;
+reticle.visible = false;
+scene.add(reticle);
+let hitSource = null, placed = false;
+const controller = renderer.xr.getController(0);
+scene.add(controller);
+const tmpMat = new THREE.Matrix4();
+
+if (navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported('immersive-ar').then(ok => { if (ok) $('arBtn').hidden = false; }).catch(() => { });
+}
+$('hud').addEventListener('beforexrselect', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+
+$('arBtn').addEventListener('click', async () => {
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('hud') },
+    });
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    placed = false;
+    boardRoot.visible = false;
+    controls.enabled = false;
+    $('arBtn').hidden = true; $('arExit').hidden = false; $('help').hidden = true;
+    const vs = await session.requestReferenceSpace('viewer');
+    hitSource = await session.requestHitTestSource({ space: vs });
+    session.addEventListener('end', onAREnd);
+    toast('테이블을 천천히 비추고, 흰 원이 보이면 탭하세요', 4000);
+  } catch (e) {
+    toast('여기서는 AR을 열 수 없어요. 파일을 HTTPS 주소에 올려 Android Chrome에서 열어 주세요.', 5000);
+  }
+});
+$('arExit').addEventListener('click', () => { const s = renderer.xr.getSession(); s && s.end(); });
+
+function onAREnd() {
+  hitSource = null; placed = false;
+  boardRoot.position.set(0, 0, 0); boardRoot.rotation.set(0, 0, 0); boardRoot.scale.setScalar(1);
+  boardRoot.visible = true; shadowCatcher.visible = false; reticle.visible = false;
+  setShadowScale(1);
+  controls.enabled = true;
+  $('arBtn').hidden = false; $('arExit').hidden = true; $('help').hidden = false;
+}
+
+controller.addEventListener('select', () => {
+  if (!placed) {
+    if (!reticle.visible) return;
+    const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+    const cam = renderer.xr.getCamera().position;
+    boardRoot.position.set(p.x, p.y - BASE_BOTTOM * AR_SCALE, p.z);
+    boardRoot.rotation.set(0, Math.atan2(cam.x - p.x, cam.z - p.z), 0);
+    boardRoot.scale.setScalar(AR_SCALE);
+    setShadowScale(AR_SCALE);
+    boardRoot.visible = true; shadowCatcher.visible = true; reticle.visible = false;
+    placed = true;
+    tone(330, 0.3, 'triangle', 0.15, 1.5);
+    toast('보드를 놓았어요! 이제 칸을 탭하세요');
+    return;
+  }
+  tmpMat.identity().extractRotation(controller.matrixWorld);
+  raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+  raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpMat);
+  const hit = raycaster.intersectObjects(slots, false)[0];
+  if (hit) playerPlace(hit.object.userData.cell);
+});
+
+function arFrame(frame) {
+  if (!hitSource || placed) return;
+  const hits = frame.getHitTestResults(hitSource);
+  if (hits.length) {
+    const pose = hits[0].getPose(renderer.xr.getReferenceSpace());
+    reticle.visible = true;
+    reticle.matrix.fromArray(pose.transform.matrix);
+  } else reticle.visible = false;
+}
+
+/* ---------- loop ---------- */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop((_, frame) => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now(), t = now / 1000;
+  updateAnims(now);
+  updateWater(t);
+  updateParticles(dt);
+  updateSlots(t);
+  clouds.rotation.y = t * 0.03;
+  clouds.children.forEach(c => { c.position.y += Math.sin(t * 0.8 + c.userData.phase) * 0.002; });
+  if (frame) arFrame(frame); else controls.update();
+  renderer.render(scene, camera);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+newGame();
+</script>
