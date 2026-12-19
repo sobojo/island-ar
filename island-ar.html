@@ -115,7 +115,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     <div class="score red" id="scRed"><b id="sRed">2</b><span>AI</span><span class="dot"></span></div>
   </div>
   <div class="bottom">
-    <p class="hint" id="hint">카드를 고르고 빈 바다 칸을 탭하세요. 바로 옆의 상대 땅 중 <b>힘이 더 약한 땅</b>을 빼앗아요.</p>
+    <p class="hint" id="hint">카드를 고르고 빈 바다 칸을 탭하세요. 바로 옆의 상대 땅 중 <b>힘이 더 약한 땅</b>을 빼앗아요. 바다에 <b>가까이 다가가면</b> 숨은 보물이 보여요. 보물 칸에 섬을 올리면 +2점!</p>
     <div class="hand" id="hand"></div>
     <div class="row">
       <button class="btn" id="arBtn">AR로 테이블에 놓기</button>
@@ -165,7 +165,7 @@ const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 0, 0.6);
 controls.enableDamping = true;
 controls.enablePan = false;
-controls.minDistance = 9;
+controls.minDistance = 5;
 controls.maxDistance = 30;
 controls.maxPolarAngle = Math.PI * 0.42;
 
@@ -196,6 +196,8 @@ const M = {
   stone: std(0xcfc8b8), flowerY: std(0xffe27a), flowerW: std(0xffffff), pebble: std(0xb9b2a3),
   drop: std(0xe8fbff, { roughness: 0.3 }), spark: std(0xffd36b, { emissive: 0xffb020, emissiveIntensity: 0.8 }),
   cloud: std(0xffffff, { roughness: 1 }),
+  gold: std(0xffc93c, { roughness: 0.35, metalness: 0.3, emissive: 0xffa000, emissiveIntensity: 0.6 }),
+  chestWood: std(0x8b5a2b),
 };
 const OWNER = [
   std(0x4a86f0, { roughness: 0.6, emissive: 0x4a86f0, emissiveIntensity: 0.15 }),
@@ -223,6 +225,9 @@ const G = {
   spark: new THREE.OctahedronGeometry(0.07, 0),
   drop: new THREE.IcosahedronGeometry(0.07, 0),
   slot: new THREE.CylinderGeometry(0.9, 0.9, 0.02, 6),
+  chest: new THREE.BoxGeometry(0.46, 0.28, 0.32),
+  chestBand: new THREE.BoxGeometry(0.5, 0.06, 0.36),
+  gem: new THREE.OctahedronGeometry(0.17, 0),
   puff: new THREE.IcosahedronGeometry(1, 1),
 };
 const colGeo = (H) => G.col[H] || (G.col[H] = new THREE.CylinderGeometry(0.93, 0.93, H + 0.6, 6));
@@ -330,6 +335,59 @@ for (let q = -RAD; q <= RAD; q++) {
   }
 }
 const neighbors = (c) => DIRS.map(([dq, dr]) => cellMap.get((c.q + dq) + ',' + (c.r + dr))).filter(Boolean);
+
+/* ---------- hidden treasure: only visible when the camera (your phone) is close ---------- */
+const TREASURE_COUNT = 4, REVEAL_NEAR = 6.5, REVEAL_FAR = 9; // board units (AR: about 16cm / 22cm)
+const treasures = [];
+const tmpV = new THREE.Vector3(), camV = new THREE.Vector3();
+function addTreasure(cell) {
+  const g = new THREE.Group();
+  const gem = mesh(G.gem, M.gold, 0, 0.35, 0);
+  g.add(mesh(G.chest, M.chestWood, 0, -0.2, 0), mesh(G.chestBand, M.gold, 0, -0.06, 0), gem);
+  g.position.set(cell.x, 0, cell.z);
+  g.rotation.y = Math.random() * Math.PI * 2;
+  g.scale.setScalar(0.001);
+  g.visible = false;
+  g.userData = { gem, shown: 0, sparkT: 0 };
+  cell.treasure = g;
+  boardRoot.add(g);
+  treasures.push(g);
+}
+function updateTreasures(t, dt) {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(camV);
+  const s = boardRoot.scale.x;
+  treasures.forEach(g => {
+    g.getWorldPosition(tmpV);
+    const d = tmpV.distanceTo(camV) / s;
+    const target = THREE.MathUtils.clamp((REVEAL_FAR - d) / (REVEAL_FAR - REVEAL_NEAR), 0, 1);
+    const u = g.userData;
+    u.shown += (target - u.shown) * Math.min(1, dt * 8);
+    g.scale.setScalar(Math.max(0.001, u.shown));
+    g.visible = u.shown > 0.02;
+    u.gem.position.y = 0.35 + Math.sin(t * 2.5 + g.position.x) * 0.08;
+    u.gem.rotation.y = t * 1.5;
+    if (u.shown > 0.6) {
+      u.sparkT -= dt;
+      if (u.sparkT <= 0) { u.sparkT = 0.5; burst(g.position.x, 0.4, g.position.z, G.spark, M.spark, 2, 0.6, 1.8); }
+    }
+  });
+}
+function collectTreasure(cell, owner) {
+  const g = cell.treasure;
+  if (!g) return;
+  cell.treasure = null;
+  treasures.splice(treasures.indexOf(g), 1);
+  state.bonus[owner] += 2;
+  g.visible = true;
+  g.scale.setScalar(1);
+  animate(800, (k) => { g.position.y = k * 2.2; g.rotation.y += 0.2; g.scale.setScalar(1 - k * 0.6); },
+    () => { boardRoot.remove(g); burst(cell.x, 2.3, cell.z, G.spark, M.spark, 18, 2.2, 3); updateScore(); });
+  tone(784, 0.15, 'triangle', 0.12);
+  setTimeout(() => tone(1047, 0.3, 'triangle', 0.12), 120);
+  buzz([40, 30, 80]);
+  toast(owner === 0 ? '보물 발견! +2점' : 'AI가 보물을 찾았어요! +2점');
+}
 
 /* ---------- tiles ---------- */
 const TYPES = {
@@ -446,7 +504,7 @@ function tone(freq, dur, type = 'sine', vol = 0.15, slide = 1) {
 const buzz = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { } };
 
 /* ---------- game ---------- */
-const state = { hands: [[], []], sel: 0, turn: 0, busy: false, over: false };
+const state = { hands: [[], []], sel: 0, turn: 0, busy: false, over: false, bonus: [0, 0] };
 const $ = (id) => document.getElementById(id);
 
 function spawnTile(cell, type, owner, instant = false) {
@@ -488,6 +546,7 @@ function flip(cell, owner) {
 function place(cell, type, owner) {
   return new Promise((res) => {
     spawnTile(cell, type, owner);
+    collectTreasure(cell, owner);
     tone(150, 0.35, 'triangle', 0.25, 0.5);
     tone(520, 0.22, 'sine', 0.07, 1.5);
     buzz(30);
@@ -501,7 +560,7 @@ function place(cell, type, owner) {
 }
 
 function counts() {
-  const c = [0, 0];
+  const c = [state.bonus[0], state.bonus[1]];
   cells.forEach(cl => { if (cl.owner !== null) c[cl.owner]++; });
   return c;
 }
@@ -550,7 +609,7 @@ function checkEnd() {
   state.over = true;
   const [b, r] = counts();
   $('endTitle').textContent = b > r ? '승리!' : b < r ? '패배…' : '무승부';
-  $('endSub').textContent = `나 ${b}칸 : AI ${r}칸`;
+  $('endSub').textContent = `나 ${b}점 : AI ${r}점 (땅 + 보물)`;
   $('end').hidden = false;
   setTurn();
   if (b > r) { tone(523, 0.18, 'triangle', 0.12); setTimeout(() => tone(659, 0.18, 'triangle', 0.12), 160); setTimeout(() => tone(784, 0.35, 'triangle', 0.12), 320); }
@@ -594,7 +653,11 @@ function aiTurn() {
 }
 
 function newGame() {
-  cells.forEach(c => { if (c.group) boardRoot.remove(c.group); c.group = null; c.owner = null; c.type = null; });
+  cells.forEach(c => { if (c.group) boardRoot.remove(c.group); c.group = null; c.owner = null; c.type = null; c.treasure = null; });
+  treasures.splice(0).forEach(g => boardRoot.remove(g));
+  state.bonus = [0, 0];
+  const pool = cells.filter(c => Math.abs(c.r) <= 2 && !['0,2', '0,-2'].includes(c.q + ',' + c.r));
+  for (let i = 0; i < TREASURE_COUNT && pool.length; i++) addTreasure(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   spawnTile(cellMap.get('0,3'), 'castle', 0);
   spawnTile(cellMap.get('0,-3'), 'castle', 1);
   setTimeout(() => {
@@ -734,6 +797,7 @@ renderer.setAnimationLoop((_, frame) => {
   updateWater(t);
   updateParticles(dt);
   updateSlots(t);
+  updateTreasures(t, dt);
   clouds.rotation.y = t * 0.03;
   clouds.children.forEach(c => { c.position.y += Math.sin(t * 0.8 + c.userData.phase) * 0.002; });
   if (frame) arFrame(frame); else controls.update();
