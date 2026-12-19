@@ -597,6 +597,8 @@ function die(t) {
   play(t, t.def.anim.die, true);
   tone(140, 0.5, 'triangle', 0.14, 0.4);
   updateCount();
+  showUnit(t);
+  toast(`${t.def.name}이(가) 쓰러졌어요!`);
   setTimeout(() => {
     const y0 = t.root.position.y;
     tween(900, k => { t.root.position.y = y0 - k * 0.9; }).then(() => { t.root.visible = false; });
@@ -632,12 +634,12 @@ function showUnit(u) {
   $('uStats').innerHTML = `<span>체력 ${u.hp}/${u.maxHp}</span><span>공격 ${u.def.atk}</span><span>이동 ${u.def.move}</span><span>사거리 ${u.def.range}</span>`;
 }
 
-const HL = { move: 0x58a6ff, target: 0xff5a4a, sel: 0xffd36b };
+const HL = { move: 0x9fe3ff, target: 0xff5a4a, sel: 0xffd36b };
 function refreshHL() {
   cells.forEach(c => { c.hl.material.opacity = 0; });
   const s = state.sel;
   if (!s) return;
-  if (state.reach) state.reach.forEach((_, c) => { if (c !== s.cell) { c.hl.material.color.setHex(HL.move); c.hl.material.opacity = 0.45; } });
+  if (state.reach) state.reach.forEach((_, c) => { if (c !== s.cell) { c.hl.material.color.setHex(HL.move); c.hl.material.opacity = 0.7; } });
   state.targets.forEach(t => { t.cell.hl.material.color.setHex(HL.target); t.cell.hl.material.opacity = 0.6; });
   s.cell.hl.material.color.setHex(HL.sel); s.cell.hl.material.opacity = 0.6;
 }
