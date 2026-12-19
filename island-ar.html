@@ -20,6 +20,7 @@
   color-scheme: light;
 }
 html, body { height: 100%; margin: 0; overflow: hidden; }
+[hidden] { display: none !important; }
 body {
   background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
   color: var(--ink);
@@ -117,7 +118,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     <p class="hint" id="hint">카드를 고르고 빈 바다 칸을 탭하세요. 바로 옆의 상대 땅 중 <b>힘이 더 약한 땅</b>을 빼앗아요.</p>
     <div class="hand" id="hand"></div>
     <div class="row">
-      <button class="btn" id="arBtn" hidden>AR로 테이블에 놓기</button>
+      <button class="btn" id="arBtn">AR로 테이블에 놓기</button>
       <button class="btn ghost" id="arExit" hidden>AR 종료</button>
       <span class="help" id="help">드래그로 회전 · 핀치/휠로 확대</span>
     </div>
@@ -297,7 +298,7 @@ for (let i = 0; i < 5; i++) {
     c.add(puff);
   }
   const a = (i / 5) * Math.PI * 2 + 0.4;
-  c.position.set(Math.cos(a) * 9.5, 4.2 + (i % 3) * 0.7, Math.sin(a) * 9.5);
+  c.position.set(Math.cos(a) * 10.5, 6 + (i % 3) * 0.8, Math.sin(a) * 10.5);
   c.userData.phase = Math.random() * 6;
   clouds.add(c);
 }
@@ -599,6 +600,7 @@ function newGame() {
   setTimeout(() => {
     spawnTile(cellMap.get('0,2'), 'forest', 0);
     spawnTile(cellMap.get('0,-2'), 'forest', 1);
+    updateScore();
   }, 350);
   state.hands = [[drawType(), drawType()], [drawType(), drawType()]];
   state.sel = 0; state.turn = 0; state.busy = false; state.over = false;
@@ -648,12 +650,20 @@ const controller = renderer.xr.getController(0);
 scene.add(controller);
 const tmpMat = new THREE.Matrix4();
 
-if (navigator.xr && navigator.xr.isSessionSupported) {
-  navigator.xr.isSessionSupported('immersive-ar').then(ok => { if (ok) $('arBtn').hidden = false; }).catch(() => { });
-}
+let arSupport = 'checking';
+if (!window.isSecureContext) arSupport = 'insecure';
+else if (!navigator.xr || !navigator.xr.isSessionSupported) arSupport = 'no-webxr';
+else navigator.xr.isSessionSupported('immersive-ar').then(ok => { arSupport = ok ? 'ok' : 'no-ar'; }).catch(() => { arSupport = 'no-ar'; });
+const AR_REASON = {
+  insecure: 'AR은 https:// 주소에서만 열려요.',
+  'no-webxr': '이 브라우저는 AR(WebXR)을 지원하지 않아요. 카톡·인스타 안의 브라우저나 삼성 인터넷이라면 Chrome 앱으로 열어 주세요.',
+  'no-ar': 'AR을 쓸 수 없는 상태예요. Play 스토어에서 \'Google Play 서비스 AR\'을 설치하거나 업데이트한 뒤 Chrome을 다시 열어 주세요.',
+  checking: 'AR 지원 여부를 확인 중이에요. 잠시 뒤 다시 눌러 주세요.',
+};
 $('hud').addEventListener('beforexrselect', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 
 $('arBtn').addEventListener('click', async () => {
+  if (arSupport !== 'ok') { toast(AR_REASON[arSupport], 6000); return; }
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('hud') },
