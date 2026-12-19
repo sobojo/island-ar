@@ -135,13 +135,14 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   <div class="overlay" id="intro">
     <div class="ocard">
       <h2>해골 거인 레이드</h2>
-      <p>3m × 3m 빈 공간이 필요해요. 바닥에 구역을 정하고 안으로 걸어 들어가면 2.4m 해골 거인이 깨어나요.</p>
+      <p>15m × 15m 평평한 빈 공간(운동장, 넓은 홀)이 필요해요. 구역 입구를 정하고 안으로 걸어 들어가면 5.5m 해골 거인이 깨어나요.</p>
       <ul>
         <li><b>공격</b>: 화면 가운데 조준점으로 겨누고 탭</li>
         <li><b>약점</b>: 보스 <b>등 뒤 파란 구슬</b>은 3배 데미지. 돌아서 걸어가세요</li>
         <li><b>빨간 원</b>: 2초 안에 걸어서 피하기</li>
         <li><b>"숙여!"</b>: 실제로 몸을 숙여서 피하기</li>
-        <li>안전: 뛰지 말고 걸으세요. 주변 물건을 치워 주세요</li>
+        <li>안전: 뛰지 말고 걸으세요. 차가 다니지 않고 장애물 없는 곳에서만 하세요</li>
+        <li>넓은 공간에서는 위치가 조금씩 어긋날 수 있어요(AR 추적 한계)</li>
       </ul>
       <div class="lbar"><i id="lbar"></i></div>
       <button class="btn" id="arStart" disabled>AR로 시작 (Android Chrome)</button>
@@ -175,17 +176,19 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 /* ---------- tuning (meters / seconds) ---------- */
-const HALF = 1.5;              // arena is 3m x 3m
-const BOSS_SCALE = 1.1;        // ~2.4m tall
-const BOSS_HP = 500;
+const HALF = 7.5;              // arena is 15m x 15m
+const BOSS_SCALE = 2.53;       // ~5.5m tall (model is ~2.17 units)
+const BS = BOSS_SCALE / 1.1;   // hitbox / weak-point scale relative to the original 2.4m tuning
+const BOSS_HP = 600;
 const DMG_BODY = 8, DMG_WEAK = 30;
 const FIRE_COOLDOWN = 0.4;
-const AOE_RADIUS = 0.75;
-const SWEEP_RANGE = 2.6;
+const AOE_RADIUS = 1.5;
+const SWEEP_RANGE = 6;
 const DUCK_DROP = 0.35;        // lower the phone this much below standing height to duck
+// turn: boss turning speed (deg/s). Must stay below a walking player's angular speed (~15°/s at 5m) so you can get behind it.
 const PHASES = {
-  1: { gap: 3.6, aoeTime: 2.0, sweepTime: 2.4, turn: 45, circles: 1 },
-  2: { gap: 2.6, aoeTime: 1.6, sweepTime: 2.0, turn: 75, circles: 2 },
+  1: { gap: 4.0, aoeTime: 2.8, sweepTime: 2.6, turn: 10, circles: 2 },
+  2: { gap: 3.0, aoeTime: 2.3, sweepTime: 2.2, turn: 15, circles: 4 },
 };
 
 /* ---------- renderer / scene ---------- */
@@ -200,18 +203,19 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
-let yaw = 0, pitch = -0.08, ducking = false, shake = 0;
-camera.position.set(0, 1.6, 3.0);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 200);
+let yaw = 0, pitch = 0.05, ducking = false, shake = 0;
+const START_Z = HALF + 1.5;
+camera.position.set(0, 1.6, START_Z);
 
 const arena = new THREE.Group();
 scene.add(arena);
 arena.add(new THREE.HemisphereLight(0xcfd8ff, 0x3a2c40, 1.1));
 const sun = new THREE.DirectionalLight(0xfff0e0, 2.0);
-sun.position.set(3, 6, 2.5);
+sun.position.set(8, 16, 6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 20 });
+Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 50 });
 sun.shadow.normalBias = 0.02;
 arena.add(sun, sun.target);
 
@@ -231,13 +235,13 @@ const M = {
 const boundary = new THREE.Group();
 arena.add(boundary);
 {
-  const edge = new THREE.BoxGeometry(HALF * 2, 0.025, 0.04);
+  const edge = new THREE.BoxGeometry(HALF * 2, 0.03, 0.08);
   [[0, HALF, 0], [0, -HALF, 0], [HALF, 0, Math.PI / 2], [-HALF, 0, Math.PI / 2]].forEach(([x, z, r]) => {
-    const m = new THREE.Mesh(edge, M.cyan); m.position.set(x, 0.013, z); m.rotation.y = r; boundary.add(m);
+    const m = new THREE.Mesh(edge, M.cyan); m.position.set(x, 0.015, z); m.rotation.y = r; boundary.add(m);
   });
-  const post = new THREE.CylinderGeometry(0.03, 0.03, 0.35, 8);
-  [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => {
-    const p = new THREE.Mesh(post, M.cyan); p.position.set(sx * HALF, 0.175, sz * HALF); boundary.add(p);
+  const post = new THREE.CylinderGeometry(0.06, 0.06, 1.2, 8);
+  [[1, 1], [1, -1], [-1, 1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0]].forEach(([sx, sz]) => {
+    const p = new THREE.Mesh(post, M.cyan); p.position.set(sx * HALF, 0.6, sz * HALF); boundary.add(p);
   });
   const fill = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-Math.PI / 2), M.cyanFill);
   fill.position.y = 0.005; boundary.add(fill);
@@ -246,23 +250,23 @@ arena.add(boundary);
 const scenery = new THREE.Group();
 arena.add(scenery);
 {
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(14, 40).rotateX(-Math.PI / 2), M.grass);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(40, 48).rotateX(-Math.PI / 2), M.grass);
   ground.receiveShadow = true; scenery.add(ground);
-  const tile = new THREE.BoxGeometry(0.98, 0.06, 0.98);
-  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+  const tile = new THREE.BoxGeometry(2.46, 0.06, 2.46);
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
     const t = new THREE.Mesh(tile, (x + z) % 2 ? M.stone : M.stoneDark);
-    t.position.set(x, 0.0, z); t.receiveShadow = true; scenery.add(t);
+    t.position.set(x * 2.5, 0.0, z * 2.5); t.receiveShadow = true; scenery.add(t);
   }
-  const pillar = new THREE.CylinderGeometry(0.28, 0.32, 1, 8);
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2 + 0.2, h = 1.2 + (i % 3) * 0.9;
+  const pillar = new THREE.CylinderGeometry(0.6, 0.7, 1, 8);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2 + 0.2, h = 2.5 + (i % 3) * 2.2;
     const p = new THREE.Mesh(pillar, M.stone);
-    p.scale.y = h; p.position.set(Math.cos(a) * 4.5, h / 2, Math.sin(a) * 4.5);
+    p.scale.y = h; p.position.set(Math.cos(a) * 11, h / 2, Math.sin(a) * 11);
     p.castShadow = true; p.receiveShadow = true; scenery.add(p);
   }
 }
 /* AR-only shadow catcher so the boss casts a shadow on the real floor */
-const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(8, 8).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.35 }));
+const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.35 }));
 shadowCatcher.position.y = 0.002; shadowCatcher.receiveShadow = true; shadowCatcher.visible = false;
 arena.add(shadowCatcher);
 
@@ -306,11 +310,11 @@ function popText(pos, text, color, big) {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   sp.renderOrder = 30;
-  const s = big ? 0.55 : 0.4;
+  const s = big ? 1.1 : 0.8;
   sp.scale.set(s, s / 2, 1); sp.position.copy(pos);
   arena.add(sp);
   const y0 = pos.y;
-  tween(900, k => { sp.position.y = y0 + k * 0.4; sp.material.opacity = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4; })
+  tween(900, k => { sp.position.y = y0 + k * 0.8; sp.material.opacity = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4; })
     .then(() => { arena.remove(sp); tex.dispose(); sp.material.dispose(); });
 }
 
@@ -343,11 +347,11 @@ const setStatus = (s) => { $('status').textContent = s; };
 /* ---------- boss ---------- */
 let bossTpl = null;
 const boss = { root: null, model: null, mixer: null, clips: {}, current: null, hp: BOSS_HP, phase: 1, alive: false };
-const bodyHit = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2.4, 10), new THREE.MeshBasicMaterial({ visible: false }));
-bodyHit.position.y = 1.2;
-const weak = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), M.weak);
-weak.position.set(0, 1.55, -0.45);
-const weakLight = new THREE.PointLight(0x6ff0ff, 1.5, 1.6);
+const bodyHit = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * BS, 0.45 * BS, 2.4 * BS, 12), new THREE.MeshBasicMaterial({ visible: false }));
+bodyHit.position.y = 1.2 * BS;
+const weak = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17 * BS, 1), M.weak);
+weak.position.set(0, 1.55 * BS, -0.45 * BS);
+const weakLight = new THREE.PointLight(0x6ff0ff, 4, 1.6 * BS);
 weakLight.position.copy(weak.position);
 
 function buildBoss() {
@@ -410,7 +414,7 @@ function spawnBoss() {
   $('bossbar').hidden = false;
   updateBossUI();
   const d = play('Spawn_Ground_Skeletons', true, 0);
-  burst(new THREE.Vector3(0, 0.05, 0), M.dust, 40, 1.8, 1.5, 1.2);
+  burst(new THREE.Vector3(0, 0.05, 0), M.dust, 60, 4, 3, 1.4);
   tone(70, 1.4, 'sawtooth', 0.12, 0.7); buzz([80, 60, 120]);
   alertText('해골 거인이 깨어났다!', true);
   setStatus('등 뒤 파란 약점을 노리세요 · 빨간 원은 걸어서 피하기');
@@ -425,15 +429,15 @@ function fire() {
   G.lastFire = now;
   const cam = activeCam();
   cam.getWorldPosition(camW); cam.getWorldDirection(fwdW);
-  const ray = new THREE.Raycaster(camW, fwdW, 0, 30);
+  const ray = new THREE.Raycaster(camW, fwdW, 0, 60);
   const hits = boss.alive ? ray.intersectObjects([weak, bodyHit], false) : [];
   const startW = camW.clone().addScaledVector(fwdW, 0.35).add(new THREE.Vector3(0, -0.12, 0));
-  const endW = hits.length ? hits[0].point.clone() : camW.clone().addScaledVector(fwdW, 8);
+  const endW = hits.length ? hits[0].point.clone() : camW.clone().addScaledVector(fwdW, 20);
   const start = arena.worldToLocal(startW), end = arena.worldToLocal(endW.clone());
   const b = new THREE.Mesh(sparkGeo, M.bolt);
-  b.scale.setScalar(2.2); arena.add(b);
+  b.scale.setScalar(3); arena.add(b);
   tone(880, 0.12, 'triangle', 0.06, 0.6);
-  tween(140, k => b.position.lerpVectors(start, end, k)).then(() => {
+  tween(Math.min(350, 60 + start.distanceTo(end) * 25), k => b.position.lerpVectors(start, end, k)).then(() => {
     arena.remove(b);
     if (!hits.length) return;
     const isWeak = hits[0].object === weak;
@@ -518,9 +522,12 @@ function startAttack(now) {
     G.attack = { kind: 'aoe', t0: now, dur: P.aoeTime, beep: 0 };
     play('Spellcast_Summon', true);
     const spots = [new THREE.Vector2(me.x, me.z)];
-    if (P.circles > 1) {
-      const a = Math.random() * Math.PI * 2;
-      spots.push(new THREE.Vector2(THREE.MathUtils.clamp(me.x + Math.cos(a) * 1.1, -HALF + 0.3, HALF - 0.3), THREE.MathUtils.clamp(me.z + Math.sin(a) * 1.1, -HALF + 0.3, HALF - 0.3)));
+    const a0 = Math.random() * Math.PI * 2;
+    for (let i = 1; i < P.circles; i++) {
+      const a = a0 + i * Math.PI * 2 / (P.circles - 1 || 1), r = 2.6 + Math.random() * 1.5;
+      spots.push(new THREE.Vector2(
+        THREE.MathUtils.clamp(me.x + Math.cos(a) * r, -HALF + AOE_RADIUS, HALF - AOE_RADIUS),
+        THREE.MathUtils.clamp(me.z + Math.sin(a) * r, -HALF + AOE_RADIUS, HALF - AOE_RADIUS)));
     }
     spots.forEach(s => {
       const ring = new THREE.Mesh(ringGeo, M.red);
@@ -583,7 +590,7 @@ function updateFight(dt, now) {
   const target = Math.atan2(me.x, me.z);
   let diff = target - boss.root.rotation.y;
   diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-  const maxTurn = THREE.MathUtils.degToRad(PHASES[boss.phase].turn) * dt * (G.attack ? 0.4 : 1);
+  const maxTurn = THREE.MathUtils.degToRad(PHASES[boss.phase].turn) * dt * (G.attack ? 0 : 1);
   boss.root.rotation.y += THREE.MathUtils.clamp(diff, -maxTurn, maxTurn);
   if (!G.attack && now >= G.nextAttack) startAttack(now);
   updateAttack(now);
@@ -608,11 +615,11 @@ function resetRound() {
   $('bossbar').hidden = true; $('end').hidden = true;
   weak.material.emissive.setHex(0x2ad8ff);
   G.mode = 'waiting';
-  setStatus('3m × 3m 구역 안으로 들어가면 보스가 깨어나요');
+  setStatus('15m × 15m 구역 안으로 들어가면 보스가 깨어나요');
 }
 $('again').addEventListener('click', () => {
   resetRound();
-  if (!G.ar) { camera.position.set(0, 1.6, 3.0); yaw = 0; pitch = -0.08; }
+  if (!G.ar) { camera.position.set(0, 1.6, START_Z); yaw = 0; pitch = 0.05; }
 });
 $('pcStart').addEventListener('click', () => {
   G.ar = false;
@@ -654,11 +661,11 @@ function updatePreviewCamera(dt) {
   const f = (keys.KeyW || keys.ArrowUp || fwdHeld ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   if (f || s) {
-    const sp = 1.5 * dt;
+    const sp = 1.6 * dt;
     camera.position.x += (-Math.sin(yaw) * f + Math.cos(yaw) * s) * sp;
     camera.position.z += (-Math.cos(yaw) * f - Math.sin(yaw) * s) * sp;
-    camera.position.x = THREE.MathUtils.clamp(camera.position.x, -4, 4);
-    camera.position.z = THREE.MathUtils.clamp(camera.position.z, -4, 4);
+    camera.position.x = THREE.MathUtils.clamp(camera.position.x, -HALF - 2.5, HALF + 2.5);
+    camera.position.z = THREE.MathUtils.clamp(camera.position.z, -HALF - 2.5, HALF + 2.5);
   }
   const ty = ducking ? 0.95 : 1.6;
   camera.position.y += (ty - camera.position.y) * Math.min(1, dt * 10);
@@ -666,7 +673,7 @@ function updatePreviewCamera(dt) {
 }
 
 /* ---------- WebXR AR ---------- */
-const reticle = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.13, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.2, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
 reticle.matrixAutoUpdate = false; reticle.visible = false;
 scene.add(reticle);
 let hitSource = null;
@@ -698,7 +705,7 @@ $('arStart').addEventListener('click', async () => {
     resetRound();
     G.mode = 'placing';
     arena.visible = false;
-    setStatus('바닥을 비추세요. 3m × 3m 구역 미리보기가 보이면 탭');
+    setStatus('발 앞 바닥을 비추세요. 탭한 곳이 15m × 15m 구역의 입구가 돼요');
     const vs = await session.requestReferenceSpace('viewer');
     hitSource = await session.requestHitTestSource({ space: vs });
     session.addEventListener('end', () => {
@@ -731,10 +738,12 @@ function arFrame(frame) {
   const pose = hits[0].getPose(renderer.xr.getReferenceSpace());
   reticle.visible = true;
   reticle.matrix.fromArray(pose.transform.matrix);
+  // the tapped point is the entrance (middle of the near edge); the arena extends away from the player
   const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
   const cam = renderer.xr.getCamera().position;
-  arena.position.copy(p);
-  arena.rotation.set(0, Math.atan2(cam.x - p.x, cam.z - p.z), 0);
+  const yawToCam = Math.atan2(cam.x - p.x, cam.z - p.z);
+  arena.position.set(p.x - Math.sin(yawToCam) * HALF, p.y, p.z - Math.cos(yawToCam) * HALF);
+  arena.rotation.set(0, yawToCam, 0);
   arena.visible = true;
 }
 
